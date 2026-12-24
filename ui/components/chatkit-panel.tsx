@@ -24,7 +24,7 @@ const startScreen = {
     {
       label: "Missed connection",
       prompt:
-        "My flight from Paris to New York was delayed and I missed my connection to Austin. Also, my checked bag is missing and I need to spend the night in New York. Can you help me?",
+        "My confirmation is IR-D204. My flight from Paris to New York was delayed and I missed my connection to Austin. Also, my checked bag is missing and I need to spend the night in New York. Can you help me?",
     },
   ],
 };

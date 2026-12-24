@@ -11,6 +11,7 @@ from airline.demo_data import MOCK_ITINERARIES
 from airline.seats import OCCUPIED, SEATS, seat_code
 from airline.tools import (
     book_new_flight,
+    check_seat,
     display_seat_map,
     faq_lookup_tool,
     flight_status_tool,
@@ -112,9 +113,25 @@ class InventoryTests(IsolatedAsyncioTestCase):
                 self.assertEqual(self.chat.state, create_initial_context())
 
     async def test_rebooked_map_marks_the_actual_seat_code(self):
-        await self.invoke(book_new_flight, flight_number="NY950")
+        await self.invoke(book_new_flight, confirmation_number="IR-D204", flight_number="NY950")
         await self.invoke(display_seat_map, confirmation_number="IR-D204", flight_number="NY950")
         effect = self.chat.seat_map
         assert effect is not None
         self.assertEqual(effect.data["selected"], "2A")
         self.assertNotIn("2A", effect.data["occupied"])
+
+    async def test_check_seat_reports_availability_and_position_without_a_change(self):
+        for seat, facts in [
+            ("12c", ("open", "aisle", "Economy")),
+            ("12B", ("open", "middle")),
+            ("10F", ("open", "window")),
+            ("10C", ("taken", "aisle")),
+            ("1B", ("open", "aisle", "Business")),
+            ("4A", ("window", "exit row")),
+            ("99Z", ("not on this plane",)),
+        ]:
+            with self.subTest(seat=seat):
+                result = await self.invoke(check_seat, seat=seat)
+                for fact in facts:
+                    self.assertIn(fact, result)
+                self.assertEqual(self.chat.state, create_initial_context())
