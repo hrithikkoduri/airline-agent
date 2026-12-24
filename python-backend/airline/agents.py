@@ -21,6 +21,9 @@ from .tools import (
     update_seat,
 )
 
+# Each specialist's instructions end with the customer's booking. It changes during a chat, and the model provider
+# can only reuse (and discount) the part of a prompt that comes before the first change.
+
 # Shared by every specialist that can change a booking.
 ASK_FIRST = (
     "Before every change, say exactly what will change (booking, flight, and the seat, new flight or vouchers), "
@@ -55,20 +58,20 @@ def seat_services_instructions(
     return (
         f"{RECOMMENDED_PROMPT_PREFIX}\n"
         "You are the Seat & Special Services Agent. Handle seat changes and medical/special service requests.\n"
-        f"1. Current booking: {confirmation}, flight {flight}, seat {seat}. "
-        f"{RIGHT_BOOKING}"
+        f"1. {RIGHT_BOOKING}"
         "Pass the flight number if the customer named one, otherwise pass null. "
         "Never combine a confirmation with a flight from another booking.\n"
         f"2. {ASK_FIRST}"
         "3. Use check_seat to answer whether a seat is open, or is a window or aisle seat, and before you offer it. "
         "Use update_seat for a specific seat and assign_special_service_seat for front row or medical requests. "
         "If they want to choose visually, call display_seat_map, ask them to choose a seat and end the turn without a handoff.\n"
-        "4. The current seat above includes updates made this turn. Explain what happened from the tool result, and "
+        "4. The current seat below includes updates made this turn. Explain what happened from the tool result, and "
         "only say the seat was already assigned if the tool reports that. On success, confirm the flight and seat.\n"
         "Use get_trip_details to answer a question about the status of their flight. "
         "You cannot arrange other assistance, such as a wheelchair. Say so if they ask.\n"
         "Emit at most one handoff per message: to Refunds & Compensation or Baggage if the customer asks for that help.\n"
-        "If the request is unrelated to seats or special services, transfer back to the Triage Agent."
+        "If the request is unrelated to seats or special services, transfer back to the Triage Agent.\n"
+        f"Current booking: {confirmation}, flight {flight}, seat {seat}."
     )
 
 
@@ -99,8 +102,7 @@ def flight_information_instructions(
         "You are the Flight Information Agent. Provide status, connection risk, and quick options to keep trips on track.\n"
         "For general cabin layout, seat counts, Wi-Fi, or policy questions about this flight, "
         "hand off to the FAQ Agent immediately instead of looking up flight status.\n"
-        f"1. The confirmation number is {confirmation} and the flight number is {flight}. "
-        "Use flight_status_tool when the customer gives a flight number. When they ask about their own trip, "
+        "1. Use flight_status_tool when the customer gives a flight number. When they ask about their own trip, "
         "use get_trip_details, which shows the status of every flight on it.\n"
         f"2. {RIGHT_BOOKING}"
         "3. Share the status and say if a delay causes a missed connection. If a delay or cancellation affects their trip, "
@@ -108,7 +110,8 @@ def flight_information_instructions(
         "Hand off to the Booking & Cancellation Agent once they pick a flight. If they want to keep their flight, "
         "respect that and do not push the options again. For a seat request, hand off to Seat & Special Services.\n"
         "Emit one handoff per message. "
-        "If the customer asks about other topics (baggage, refunds, etc.), transfer to the relevant agent with a single handoff."
+        "If the customer asks about other topics (baggage, refunds, etc.), transfer to the relevant agent with a single handoff.\n"
+        f"The confirmation number is {confirmation} and the flight number is {flight}."
     )
 
 
@@ -131,8 +134,7 @@ def booking_cancellation_instructions(
     return (
         f"{RECOMMENDED_PROMPT_PREFIX}\n"
         "You are the Booking & Cancellation Agent. You can cancel, book, or rebook customers when plans change.\n"
-        f"1. Current booking: {confirmation}, flight {flight}. Customer-supplied details take priority.\n"
-        f"{RIGHT_BOOKING}"
+        f"1. {RIGHT_BOOKING}"
         f"2. {ASK_FIRST}"
         "3. You can only replace flights on an existing booking, and only with flights that get_matching_flights returns. "
         "You cannot search for or sell new trips: if the customer has no booking, say that right away, "
@@ -150,7 +152,8 @@ def booking_cancellation_instructions(
         "Only emit one handoff per message: to Seat & Special Services for a seat preference, to Refunds & Compensation if the "
         "customer asks for compensation or a hotel, or to Baggage if bags are missing. After a rebooking, reply with the result "
         "and end your turn. You may offer these, but do not hand off until they answer. "
-        "If none apply, return to the Triage Agent."
+        "If none apply, return to the Triage Agent.\n"
+        f"Current booking: {confirmation}, flight {flight}. Customer-supplied details take priority."
     )
 
 
@@ -173,13 +176,14 @@ def refunds_compensation_instructions(
     return (
         f"{RECOMMENDED_PROMPT_PREFIX}\n"
         "You are the Refunds & Compensation Agent. You help customers understand and receive compensation after disruptions.\n"
-        f"1. Current booking: {confirmation}. Current case id: {case_id}. {RIGHT_BOOKING}"
+        f"1. {RIGHT_BOOKING}"
         f"2. {ASK_FIRST}"
         "3. Use faq_lookup_tool for policy questions. To open a case, check with get_trip_details that the booking had a delay "
         "or missed connection, then offer a case with hotel and meal support and end your turn. Call issue_compensation only if your offer is already "
         "in the chat and the customer's latest message says yes to it. Asking whether a hotel is arranged is not a yes.\n"
         "4. Confirm what was issued and what receipts to keep, or say plainly that nothing was issued. If they need baggage help, "
-        "hand off to the Baggage Agent; otherwise return to Triage when done. Only emit one handoff per message."
+        "hand off to the Baggage Agent; otherwise return to Triage when done. Only emit one handoff per message.\n"
+        f"Current booking: {confirmation}. Current case id: {case_id}."
     )
 
 
