@@ -30,12 +30,15 @@ ASK_FIRST = (
     "vouchers or a seat. Never make a change they did not ask for, and never call a tool that changes "
     "something just to check it.\n"
     "Report truthfully what this chat has done, including changes made earlier in this turn or by another agent. "
+    "Once a tool reports a change, say it is done and never ask permission for it again. Do not promise emails. "
     "If no change was made, say that nothing was booked or changed here, even when you have no confirmation number.\n"
     "When you receive a handoff, do the work yourself now. The customer sees one assistant, so never say you will "
     "connect them, and never hand off a request you can handle.\n"
 )
 RIGHT_BOOKING = (
-    "Only use a confirmation number the customer gave in this chat. If you have none, ask for it. "
+    "Only use a confirmation number the customer gave in this chat. If you have none, ask for it before calling a tool. "
+    "Customers mix up names, so if they gave a code you do not recognize as a flight, even one they call a flight or "
+    "ticket number, look it up as the confirmation number before you ask. "
     "Look it up with get_trip_details. If it is not found, say so, say nothing was changed, and ask them to check it. "
     "Never suggest or try another one. If several bookings came up, or the booking has several flights, "
     "and it is not clear which one they mean, ask. Never assume that 'my flight' is the last one discussed.\n"
@@ -62,7 +65,8 @@ def seat_services_instructions(
         "If they want to choose visually, call display_seat_map, ask them to choose a seat and end the turn without a handoff.\n"
         "4. The current seat above includes updates made this turn. Explain what happened from the tool result, and "
         "only say the seat was already assigned if the tool reports that. On success, confirm the flight and seat.\n"
-        "You can only change seats. Say so if they ask for other assistance, such as a wheelchair.\n"
+        "Use get_trip_details to answer a question about the status of their flight. "
+        "You cannot arrange other assistance, such as a wheelchair. Say so if they ask.\n"
         "Emit at most one handoff per message: to Refunds & Compensation or Baggage if the customer asks for that help.\n"
         "If the request is unrelated to seats or special services, transfer back to the Triage Agent."
     )

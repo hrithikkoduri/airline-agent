@@ -249,6 +249,11 @@ async def book_new_flight(
             f"{flight_number} is not an available flight for confirmation "
             f"{state.confirmation_number}. Nothing was booked. Available flights: {available}."
         )
+    if any(leg["flight_number"] == selection["flight_number"] for leg in state.itinerary or []):
+        return (
+            f"Confirmation {state.confirmation_number} is already booked on {selection['flight_number']}. "
+            "No change was made."
+        )
     await chat.stream(ProgressUpdateEvent(text="Booking replacement flight..."))
     # A replacement takes the place of any flight already booked on the same route.
     itinerary = [

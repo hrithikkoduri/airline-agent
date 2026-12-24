@@ -227,3 +227,11 @@ class BookingTests(IsolatedAsyncioTestCase):
         result = await self.invoke(get_trip_details, confirmation_number="ir-d204")
         for fact in ("PA441", "NY802", "Delayed 5 hours", "Seat 14C on PA441"):
             self.assertIn(fact, result)
+
+    async def test_booking_the_same_flight_again_keeps_the_chosen_seat(self):
+        booking = {"confirmation_number": "IR-D204", "flight_number": "NY982"}
+        await self.invoke(book_new_flight, **booking)
+        await self.invoke(update_seat, **booking, new_seat="10F")
+        result = await self.invoke(book_new_flight, **booking)
+        self.assertIn("already booked on NY982", result)
+        self.assertEqual(self.chat.state.seat_number, "10F")
