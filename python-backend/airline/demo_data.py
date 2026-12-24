@@ -115,7 +115,7 @@ def _booking(ctx: AirlineAgentContext, scenario: str) -> Booking:
 
 
 def apply_itinerary_defaults(ctx: AirlineAgentContext, scenario_key: str | None = None) -> None:
-    """Load a demo scenario for trip discovery or rebooking."""
+    """Load a demo scenario directly. Tools must use select_booking with a confirmation instead."""
     ctx.activate(_booking(ctx, scenario_key or ctx.scenario or "disrupted"))
 
 
@@ -151,15 +151,3 @@ def get_itinerary_for_flight(flight_number: str | None) -> tuple[str, Itinerary]
             if segment.get("flight_number", "").lower() == flight_number.lower():
                 return key, itinerary
     return None
-
-
-def active_itinerary(ctx: AirlineAgentContext) -> tuple[str, Itinerary]:
-    """Resolve the active itinerary for the current context."""
-    if ctx.scenario and ctx.scenario in MOCK_ITINERARIES:
-        return ctx.scenario, MOCK_ITINERARIES[ctx.scenario]
-    match = get_itinerary_for_flight(ctx.flight_number)
-    if match:
-        ctx.scenario = match[0]
-        return match
-    ctx.scenario = "disrupted"
-    return ctx.scenario, MOCK_ITINERARIES["disrupted"]

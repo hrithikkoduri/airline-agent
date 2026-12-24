@@ -14,6 +14,9 @@ from airline.tools import (
     book_new_flight,
     cancel_flight,
     flight_status_tool,
+    get_matching_flights,
+    get_trip_details,
+    issue_compensation,
     update_seat,
 )
 from memory_store import MemoryStore
@@ -62,7 +65,7 @@ class BookingTests(IsolatedAsyncioTestCase):
         self.assertIn("12C", repeated)
 
     async def test_rebooked_seat_label_is_not_part_of_the_seat_code(self):
-        await self.invoke(book_new_flight, flight_number="NY950")
+        await self.invoke(book_new_flight, confirmation_number="IR-D204", flight_number="NY950")
         self.assertEqual(self.chat.state.seat_number, "2A (front row)")
         result = await self.invoke(update_seat, confirmation_number="IR-D204", new_seat="2A")
         self.assertIn("already assigned", result)
@@ -104,12 +107,13 @@ class BookingTests(IsolatedAsyncioTestCase):
         result = await self.invoke(
             cancel_flight, confirmation_number=" ll0ez6 ", flight_number=" flt-123 "
         )
-        self.assertIn("Flight FLT-123 successfully cancelled for confirmation LL0EZ6", result)
+        self.assertIn("Simulated cancellation of flight FLT-123 for confirmation LL0EZ6", result)
+        self.assertIn("nothing was really cancelled", result)
         self.assertEqual(self.chat.state.passenger_name, "Taylor Lee")
         self.assertEqual(self.chat.state.seat_number, "23A")
 
     async def test_invalid_booking_never_changes_state(self):
-        await self.invoke(book_new_flight, flight_number="NY950")
+        await self.invoke(book_new_flight, confirmation_number="IR-D204", flight_number="NY950")
         before = self.chat.state.model_copy(deep=True)
         for tool, extra in [
             (update_seat, {"new_seat": "15A"}),
@@ -156,7 +160,7 @@ class BookingTests(IsolatedAsyncioTestCase):
 
     async def test_rebooking_does_not_move_first_leg_seat_to_the_connection(self):
         await self.invoke(assign_special_service_seat, confirmation_number="IR-D204")
-        await self.invoke(book_new_flight, flight_number="NY950")
+        await self.invoke(book_new_flight, confirmation_number="IR-D204", flight_number="NY950")
         self.assertIsNone(self.chat.state.special_service_note)
         result = await self.invoke(
             update_seat, confirmation_number="IR-D204", flight_number="PA441", new_seat="1A"
@@ -165,7 +169,7 @@ class BookingTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.chat.state.special_service_note, "front row for medical needs")
 
     async def test_rebooked_leg_survives_lookups_and_booking_switches(self):
-        await self.invoke(book_new_flight, flight_number="NY950")
+        await self.invoke(book_new_flight, confirmation_number="IR-D204", flight_number="NY950")
         await self.invoke(flight_status_tool, flight_number="NY982")
         await self.invoke(update_seat, confirmation_number="LL0EZ6", new_seat="15A")
         result = await self.invoke(update_seat, confirmation_number="IR-D204", new_seat="2A")
@@ -174,7 +178,60 @@ class BookingTests(IsolatedAsyncioTestCase):
         result = await self.invoke(
             cancel_flight, confirmation_number="IR-D204", flight_number="NY950"
         )
-        self.assertIn("Flight NY950 successfully cancelled for confirmation IR-D204", result)
+        self.assertIn("Simulated cancellation of flight NY950 for confirmation IR-D204", result)
         self.assertEqual(
             [leg["flight_number"] for leg in self.chat.state.itinerary or []], ["PA441", "NY950"]
         )
+
+    async def test_only_a_listed_flight_can_be_booked(self):
+        for confirmation, flight in [
+            ("IR-D204", "NY960"),
+            ("IR-D204", ""),
+            ("LL0EZ6", "FLT-101"),
+            ("LL0EZ6", "NY950"),
+        ]:
+            with self.subTest(confirmation=confirmation, flight=flight):
+                result = await self.invoke(
+                    book_new_flight, confirmation_number=confirmation, flight_number=flight
+                )
+                self.assertIn("Nothing was booked", result)
+                self.assertNotIn(self.chat.state.flight_number, ("NY950", "NY982"))
+        schema = book_new_flight.params_json_schema
+        self.assertEqual(set(schema["required"]), {"confirmation_number", "flight_number"})
+
+    async def test_picking_another_replacement_takes_the_place_of_the_first(self):
+        for flight in ("NY950", "NY982"):
+            await self.invoke(book_new_flight, confirmation_number="IR-D204", flight_number=flight)
+        self.assertEqual(
+            [leg["flight_number"] for leg in self.chat.state.itinerary or []], ["PA441", "NY982"]
+        )
+
+    async def test_unknown_confirmation_never_loads_or_changes_a_booking(self):
+        for tool, extra in [
+            (get_trip_details, {}),
+            (get_matching_flights, {}),
+            (book_new_flight, {"flight_number": "NY950"}),
+            (issue_compensation, {"reason": "Delay"}),
+        ]:
+            with self.subTest(tool=tool.name):
+                result = await self.invoke(tool, confirmation_number="QX7P2M", **extra)
+                self.assertIn("No booking found", result)
+                self.assertEqual(self.chat.state, create_initial_context())
+
+    async def test_flight_status_does_not_choose_a_booking(self):
+        result = await self.invoke(flight_status_tool, flight_number="PA441")
+        self.assertIn("Delayed 5 hours", result)
+        self.assertEqual(self.chat.state, create_initial_context())
+
+    async def test_trip_details_show_every_flight_on_the_booking(self):
+        result = await self.invoke(get_trip_details, confirmation_number="ir-d204")
+        for fact in ("PA441", "NY802", "Delayed 5 hours", "Seat 14C on PA441"):
+            self.assertIn(fact, result)
+
+    async def test_booking_the_same_flight_again_keeps_the_chosen_seat(self):
+        booking = {"confirmation_number": "IR-D204", "flight_number": "NY982"}
+        await self.invoke(book_new_flight, **booking)
+        await self.invoke(update_seat, **booking, new_seat="10F")
+        result = await self.invoke(book_new_flight, **booking)
+        self.assertIn("already booked on NY982", result)
+        self.assertEqual(self.chat.state.seat_number, "10F")

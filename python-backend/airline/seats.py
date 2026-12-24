@@ -50,6 +50,20 @@ def seat_code(seat: str) -> str:
     return seat.strip().upper().removesuffix(" (FRONT ROW)").rstrip()
 
 
+def describe_seat(code: str) -> str:
+    row, letter = int(code[:-1]), code[-1]
+    cabin = next(cabin for cabin in CABINS if row in cabin["rows"])
+    letters = cabin["letters"]
+    middle = len(letters) // 2
+    if letter in (letters[0], letters[-1]):
+        position = "window"
+    elif letter in letters[middle - 1 : middle + 1]:
+        position = "aisle"
+    else:
+        position = "middle"
+    return f"{position} seat, {cabin['name']}{', exit row' if row in EXIT_ROWS else ''}"
+
+
 def seating_faq() -> str:
     business, plus, _ = CABINS
     business_count = len(business["rows"]) * len(business["letters"])

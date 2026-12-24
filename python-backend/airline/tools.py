@@ -2,21 +2,14 @@ from __future__ import annotations as _annotations
 
 import json
 import random
-import string
-from copy import deepcopy
 
 from agents import FunctionTool, RunContextWrapper, function_tool
 from agents.tool_context import ToolContext
 from chatkit.types import ClientEffectEvent, ProgressUpdateEvent
 
 from .context import AirlineAgentChatContext
-from .demo_data import (
-    active_itinerary,
-    apply_itinerary_defaults,
-    get_itinerary_for_flight,
-    select_booking,
-)
-from .seats import CABINS, EXIT_ROWS, OCCUPIED, SEATS, seat_code, seating_faq
+from .demo_data import MOCK_ITINERARIES, get_itinerary_for_flight, select_booking
+from .seats import CABINS, EXIT_ROWS, OCCUPIED, SEATS, describe_seat, seat_code, seating_faq
 
 
 @function_tool(
@@ -42,39 +35,6 @@ async def faq_lookup_tool(question: str) -> str:
     return "I'm sorry, I don't know the answer to that question."
 
 
-@function_tool(
-    name_override="get_trip_details",
-    description_override="Infer the disrupted Paris->New York->Austin trip from user text and hydrate context.",
-)
-async def get_trip_details(
-    context: RunContextWrapper[AirlineAgentChatContext], message: str
-) -> str:
-    """
-    If the user mentions Paris, New York, or Austin, hydrate the context with the disrupted mock itinerary.
-    Otherwise, hydrate the on-time mock itinerary. Returns the detected flight and confirmation.
-    """
-    text = message.lower()
-    keywords = ["paris", "new york", "austin"]
-    scenario_key = "disrupted" if any(k in text for k in keywords) else "on_time"
-    apply_itinerary_defaults(context.context.state, scenario_key=scenario_key)
-    ctx = context.context.state
-    if scenario_key == "disrupted":
-        ctx.origin = ctx.origin or "Paris (CDG)"
-        ctx.destination = ctx.destination or "Austin (AUS)"
-    segments = ctx.itinerary or []
-    segment_summaries = []
-    for seg in segments:
-        segment_summaries.append(
-            f"{seg.get('flight_number')} {seg.get('origin')} -> {seg.get('destination')} "
-            f"status: {seg.get('status')}"
-        )
-    summary = "; ".join(segment_summaries) if segment_summaries else "No segment details available"
-    return (
-        f"Hydrated {scenario_key} itinerary: flight {ctx.flight_number}, confirmation "
-        f"{ctx.confirmation_number}, origin {ctx.origin}, destination {ctx.destination}. {summary}"
-    )
-
-
 def _select_tool_booking(
     context: ToolContext[AirlineAgentChatContext],
     tool: FunctionTool,
@@ -90,13 +50,42 @@ def _select_tool_booking(
 
 
 @function_tool
+async def get_trip_details(
+    context: ToolContext[AirlineAgentChatContext], confirmation_number: str
+) -> str:
+    """Look up the flights, status and seat on the booking the customer named. Changes nothing."""
+    error = _select_tool_booking(context, get_trip_details, confirmation_number, None)
+    if error:
+        return error
+    state = context.context.state
+    legs = [
+        f"{leg['flight_number']} {leg['origin']} -> {leg['destination']}, "
+        f"departs {leg['departure']}, status: {leg['status']}"
+        for leg in state.itinerary or []
+    ]
+    return (
+        f"Booking {state.confirmation_number}: {'; '.join(legs)}. "
+        f"Seat {state.seat_number or 'unassigned'} on {state.flight_number}."
+    )
+
+
+@function_tool
+async def check_seat(seat: str) -> str:
+    """Check whether a seat is open and whether it is a window, middle or aisle seat. Changes nothing."""
+    code = seat.strip().upper()
+    if code not in SEATS:
+        return f"Seat {code} is not on this plane."
+    return f"Seat {code} is {'taken' if code in OCCUPIED else 'open'}: {describe_seat(code)}."
+
+
+@function_tool
 async def update_seat(
     context: ToolContext[AirlineAgentChatContext],
     confirmation_number: str,
     new_seat: str,
     flight_number: str | None = None,
 ) -> str:
-    """Assign a seat on the named booking. Pass the customer's flight if specified."""
+    """Change a seat, after the customer said yes to this exact change. Pass their flight if specified."""
     state = context.context.state
     seat = new_seat.strip().upper()
     if not confirmation_number.strip() or not seat:
@@ -132,7 +121,6 @@ async def flight_status_tool(
     await context.context.stream(
         ProgressUpdateEvent(text=f"Checking status for {flight_number}...")
     )
-    ctx_state = context.context.state
     match = get_itinerary_for_flight(flight_number)
     if match:
         scenario_key, itinerary = match
@@ -147,9 +135,7 @@ async def flight_status_tool(
             None,
         )
         if segment:
-            # A status inquiry must not replace an existing booking or book an alternate.
-            if not ctx_state.confirmation_number:
-                select_booking(ctx_state, itinerary["confirmation_number"], flight_number)
+            # A flight number does not say whose booking it is. Never load one from a status inquiry.
             route = f"{segment.get('origin', 'Unknown')} to {segment.get('destination', 'Unknown')}"
             details = [
                 f"Flight {flight_number} ({route})",
@@ -209,129 +195,104 @@ async def baggage_tool(query: str) -> str:
     return _baggage_answer(query.lower())
 
 
-@function_tool(
-    name_override="get_matching_flights",
-    description_override="Find replacement flights when a segment is delayed or cancelled.",
-)
+def _replacement_options(context: AirlineAgentChatContext) -> list[dict[str, str]]:
+    scenario = context.state.scenario
+    return MOCK_ITINERARIES[scenario]["rebook_options"] if scenario else []
+
+
+@function_tool
 async def get_matching_flights(
-    context: RunContextWrapper[AirlineAgentChatContext],
-    origin: str | None = None,
-    destination: str | None = None,
+    context: ToolContext[AirlineAgentChatContext], confirmation_number: str
 ) -> str:
-    """Return mock matching flights for a disrupted itinerary."""
-    await context.context.stream(ProgressUpdateEvent(text="Scanning for matching flights..."))
-    ctx_state = context.context.state
-    scenario_key, itinerary = active_itinerary(ctx_state)
-    apply_itinerary_defaults(ctx_state, scenario_key=scenario_key)
-    options = itinerary.get("rebook_options", [])
+    """List the only flights that can replace a disrupted one on the customer's booking. Books nothing."""
+    chat = context.context
+    await chat.stream(ProgressUpdateEvent(text="Scanning for matching flights..."))
+    error = _select_tool_booking(context, get_matching_flights, confirmation_number, None)
+    if error:
+        return error
+    state = chat.state
+    options = _replacement_options(chat)
+    await chat.stream(ProgressUpdateEvent(text=f"Found {len(options)} matching flight option(s)"))
     if not options:
-        await context.context.stream(
-            ProgressUpdateEvent(text="No alternates needed — trip on time")
+        return (
+            f"No other flights are available for confirmation {state.confirmation_number}. "
+            f"The customer is still on {state.flight_number}. Nothing was booked."
         )
-        return "All flights are operating on time. No alternate flights are needed."
-    filtered = [
-        opt
+    lines = [
+        f"{opt['flight_number']} {opt['origin']} -> {opt['destination']} "
+        f"dep {opt['departure']} arr {opt['arrival']} | seat {opt['seat']} | {opt['note']}"
         for opt in options
-        if (origin is None or origin.lower() in opt.get("origin", "").lower())
-        and (destination is None or destination.lower() in opt.get("destination", "").lower())
     ]
-    final_options = filtered or options
-    await context.context.stream(
-        ProgressUpdateEvent(text=f"Found {len(final_options)} matching flight option(s)")
-    )
-    lines = []
-    for opt in final_options:
-        lines.append(
-            f"{opt.get('flight_number')} {opt.get('origin')} -> {opt.get('destination')} "
-            f"dep {opt.get('departure')} arr {opt.get('arrival')} | seat {opt.get('seat', 'auto-assign')} | {opt.get('note', '')}"
-        )
-    if scenario_key == "disrupted":
+    lines.append("Nothing is booked yet. Ask the customer which flight they want.")
+    if state.scenario == "disrupted":
         lines.append(
             "These options arrive in Austin the next day. Overnight hotel and meals are covered."
         )
-    ctx_state.itinerary = ctx_state.itinerary or deepcopy(itinerary.get("segments", []))
     return "Matching flights:\n" + "\n".join(lines)
 
 
-@function_tool(
-    name_override="book_new_flight",
-    description_override="Book a new or replacement flight and auto-assign a seat.",
-)
+@function_tool
 async def book_new_flight(
-    context: RunContextWrapper[AirlineAgentChatContext], flight_number: str | None = None
+    context: ToolContext[AirlineAgentChatContext], confirmation_number: str, flight_number: str
 ) -> str:
-    """Book a replacement flight using mock inventory and update context."""
-    await context.context.stream(ProgressUpdateEvent(text="Booking replacement flight..."))
-    ctx_state = context.context.state
-    scenario_key, itinerary = active_itinerary(ctx_state)
-    apply_itinerary_defaults(ctx_state, scenario_key=scenario_key)
-    options = itinerary.get("rebook_options", [])
-    selection = None
-    if flight_number:
-        selection = next(
-            (
-                opt
-                for opt in options
-                if opt.get("flight_number", "").lower() == flight_number.lower()
-            ),
-            None,
-        )
-    if selection is None and options:
-        selection = options[0]
+    """Rebook onto a flight from get_matching_flights, after the customer picked it by number and said yes."""
+    chat = context.context
+    error = _select_tool_booking(context, book_new_flight, confirmation_number, None)
+    if error:
+        return error
+    state = chat.state
+    options = {opt["flight_number"]: opt for opt in _replacement_options(chat)}
+    selection = options.get(flight_number.strip().upper())
     if selection is None:
-        seat = ctx_state.seat_number or "auto-assign"
-        confirmation = ctx_state.confirmation_number or "".join(
-            random.choices(string.ascii_uppercase + string.digits, k=6)
-        )
-        ctx_state.confirmation_number = confirmation
-        await context.context.stream(ProgressUpdateEvent(text="Booked placeholder flight"))
+        available = ", ".join(options) or "none"
         return (
-            f"Booked flight {flight_number or 'TBD'} with confirmation {confirmation}. "
-            f"Seat assignment: {seat}."
+            f"{flight_number} is not an available flight for confirmation "
+            f"{state.confirmation_number}. Nothing was booked. Available flights: {available}."
         )
-    segments = ctx_state.itinerary or deepcopy(itinerary["segments"])
-    updated_itinerary = [
-        seg
-        for seg in segments
-        if not (
-            scenario_key == "disrupted"
-            and seg.get("origin", "").startswith("New York")
-            and seg.get("destination", "").startswith("Austin")
+    if any(leg["flight_number"] == selection["flight_number"] for leg in state.itinerary or []):
+        return (
+            f"Confirmation {state.confirmation_number} is already booked on {selection['flight_number']}. "
+            "No change was made."
         )
+    await chat.stream(ProgressUpdateEvent(text="Booking replacement flight..."))
+    # A replacement takes the place of any flight already booked on the same route.
+    itinerary = [
+        leg
+        for leg in state.itinerary or []
+        if (leg["origin"], leg["destination"]) != (selection["origin"], selection["destination"])
     ]
-    updated_itinerary.append(
+    itinerary.append(
         {
             "flight_number": selection["flight_number"],
-            "origin": selection.get("origin", ""),
-            "destination": selection.get("destination", ""),
-            "departure": selection.get("departure", ""),
-            "arrival": selection.get("arrival", ""),
+            "origin": selection["origin"],
+            "destination": selection["destination"],
+            "departure": selection["departure"],
+            "arrival": selection["arrival"],
             "status": "Confirmed replacement flight",
             "gate": "TBD",
-            "seat": selection.get("seat") or "auto-assign",
+            "seat": selection["seat"],
         }
     )
-    ctx_state.itinerary = updated_itinerary
-    ctx_state.select_flight(selection["flight_number"])
-    confirmation = ctx_state.confirmation_number or "".join(
-        random.choices(string.ascii_uppercase + string.digits, k=6)
-    )
-    ctx_state.confirmation_number = confirmation
-    await context.context.stream(
+    state.itinerary = itinerary
+    state.select_flight(selection["flight_number"])
+    await chat.stream(
         ProgressUpdateEvent(
-            text=f"Rebooked to {selection['flight_number']} with seat {ctx_state.seat_number}",
+            text=f"Rebooked to {selection['flight_number']} with seat {state.seat_number}",
         )
     )
     return (
-        f"Rebooked to {selection['flight_number']} from {selection.get('origin')} to {selection.get('destination')}. "
-        f"Departure {selection.get('departure')}, arrival {selection.get('arrival')} (next day arrival in Austin). "
-        f"Seat assigned: {ctx_state.seat_number}. Confirmation {confirmation}."
+        f"Rebooked to {selection['flight_number']} from {selection['origin']} to {selection['destination']}. "
+        f"Departure {selection['departure']}, arrival {selection['arrival']} (next day arrival in Austin). "
+        f"Seat assigned: {state.seat_number}. Confirmation {state.confirmation_number}."
     )
 
 
 @function_tool(
     name_override="assign_special_service_seat",
-    description_override="Assign front row or special service seating for medical needs.",
+    description_override=(
+        "Assign a medical seat, after the customer said yes to this exact change. "
+        "Front row requests get seat 1A, others 2A."
+    ),
 )
 async def assign_special_service_seat(
     context: ToolContext[AirlineAgentChatContext],
@@ -355,22 +316,22 @@ async def assign_special_service_seat(
     )
 
 
-@function_tool(
-    name_override="issue_compensation",
-    description_override="Create a compensation case and issue hotel/meal vouchers.",
-)
+@function_tool
 async def issue_compensation(
-    context: RunContextWrapper[AirlineAgentChatContext],
+    context: ToolContext[AirlineAgentChatContext],
+    confirmation_number: str,
     reason: str = "Delay causing missed connection",
 ) -> str:
-    """Open a compensation case and attach vouchers."""
+    """Open a compensation case and issue hotel/meal vouchers, after the customer said yes to it."""
+    error = _select_tool_booking(context, issue_compensation, confirmation_number, None)
+    if error:
+        return error
     await context.context.stream(ProgressUpdateEvent(text="Opening compensation case..."))
     ctx_state = context.context.state
-    scenario_key, itinerary = active_itinerary(ctx_state)
-    apply_itinerary_defaults(ctx_state, scenario_key=scenario_key)
+    itinerary = MOCK_ITINERARIES[ctx_state.scenario or ""]
     case_id = ctx_state.compensation_case_id or f"CMP-{random.randint(1000, 9999)}"
     ctx_state.compensation_case_id = case_id
-    voucher_values = list(itinerary.get("vouchers", {}).values())
+    voucher_values = list(itinerary["vouchers"].values())
     if voucher_values:
         ctx_state.vouchers = voucher_values
     else:
@@ -424,9 +385,13 @@ async def cancel_flight(
     confirmation_number: str,
     flight_number: str,
 ) -> str:
-    """Cancel the flight and confirmation explicitly confirmed by the customer."""
+    """Simulate cancelling the flight and confirmation the customer explicitly asked to cancel."""
     state = context.context.state
     error = _select_tool_booking(context, cancel_flight, confirmation_number, flight_number)
     if error:
         return error
-    return f"Flight {state.flight_number} successfully cancelled for confirmation {state.confirmation_number}"
+    return (
+        f"Simulated cancellation of flight {state.flight_number} for confirmation "
+        f"{state.confirmation_number}. This is a demo: nothing was really cancelled, "
+        "and the booking and seat are unchanged. Tell the customer this."
+    )

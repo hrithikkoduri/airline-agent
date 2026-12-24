@@ -157,6 +157,11 @@ def test_progress_and_handoff_arrive_before_text_and_survive_worker_change(worke
                         "flight_status_tool", {"flight_number": "FLT-123"}, call_id="flight"
                     )
                 ],
+                [
+                    function_call(
+                        "get_trip_details", {"confirmation_number": "LL0EZ6"}, call_id="trip"
+                    )
+                ],
                 [assistant_message("On time.")],
             ]
         ),
@@ -201,15 +206,15 @@ def test_missed_connection_includes_baggage_help_and_a_final_reply(workers):
     client, _, _ = workers
     thread_id = client.get("/chatkit/bootstrap").json()["thread_id"]
     steps = [
-        ("get_trip_details", {"message": "Paris to Austin"}),
         (handoff(flight_information_agent).tool_name, {}),
+        ("get_trip_details", {"confirmation_number": "IR-D204"}),
         ("flight_status_tool", {"flight_number": "PA441"}),
-        ("get_matching_flights", {"origin": "JFK", "destination": "AUS"}),
+        ("get_matching_flights", {"confirmation_number": "IR-D204"}),
         (handoff(booking_cancellation_agent).tool_name, {}),
-        ("book_new_flight", {"flight_number": "NY950"}),
+        ("book_new_flight", {"confirmation_number": "IR-D204", "flight_number": "NY950"}),
         (handoff(refunds_compensation_agent).tool_name, {}),
         ("faq_lookup_tool", {"question": "Delay compensation"}),
-        ("issue_compensation", {"reason": "Missed connection"}),
+        ("issue_compensation", {"confirmation_number": "IR-D204", "reason": "Missed connection"}),
         (handoff(baggage_agent).tool_name, {}),
         ("baggage_tool", {"query": "missing bag"}),
     ]
