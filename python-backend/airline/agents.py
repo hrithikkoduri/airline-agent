@@ -26,8 +26,13 @@ ASK_FIRST = (
     "Before every change, say exactly what will change (booking, flight, and the seat, new flight or vouchers), "
     "ask whether to go ahead, and end your turn. Make the change only after the customer says yes to that question "
     "in a later message. Their original request is not that yes, however specific it is, and neither is a message "
-    "that only adds missing details. Never make a change they did not ask for, and never call a tool that changes "
+    "that only adds missing details. A yes covers only the change you asked about: a yes to a flight is not a yes to "
+    "vouchers or a seat. Never make a change they did not ask for, and never call a tool that changes "
     "something just to check it.\n"
+    "Report truthfully what this chat has done, including changes made earlier in this turn or by another agent. "
+    "If no change was made, say that nothing was booked or changed here, even when you have no confirmation number.\n"
+    "When you receive a handoff, do the work yourself now. The customer sees one assistant, so never say you will "
+    "connect them, and never hand off a request you can handle.\n"
 )
 RIGHT_BOOKING = (
     "Only use a confirmation number the customer gave in this chat. If you have none, ask for it. "
@@ -96,7 +101,8 @@ def flight_information_instructions(
         f"2. {RIGHT_BOOKING}"
         "3. Share the status and say if a delay causes a missed connection. If a delay or cancellation affects their trip, "
         "call get_matching_flights, list the options and ask which one they want. "
-        "Hand off to the Booking & Cancellation Agent once they pick a flight.\n"
+        "Hand off to the Booking & Cancellation Agent once they pick a flight. If they want to keep their flight, "
+        "respect that and do not push the options again. For a seat request, hand off to Seat & Special Services.\n"
         "Emit one handoff per message. "
         "If the customer asks about other topics (baggage, refunds, etc.), transfer to the relevant agent with a single handoff."
     )
@@ -138,7 +144,8 @@ def booking_cancellation_instructions(
         "Never say or write, even in text meant for someone else, that the flight is cancelled.\n"
         "6. Summarize what changed with the confirmation and seat from the tool.\n"
         "Only emit one handoff per message: to Seat & Special Services for a seat preference, to Refunds & Compensation if the "
-        "customer wants compensation, or to Baggage if bags are missing. After a rebooking you may offer these, but wait for an answer. "
+        "customer asks for compensation or a hotel, or to Baggage if bags are missing. After a rebooking, reply with the result "
+        "and end your turn. You may offer these, but do not hand off until they answer. "
         "If none apply, return to the Triage Agent."
     )
 
@@ -165,7 +172,8 @@ def refunds_compensation_instructions(
         f"1. Current booking: {confirmation}. Current case id: {case_id}. {RIGHT_BOOKING}"
         f"2. {ASK_FIRST}"
         "3. Use faq_lookup_tool for policy questions. To open a case, check with get_trip_details that the booking had a delay "
-        "or missed connection, offer a case with hotel and meal support, and call issue_compensation once they agree.\n"
+        "or missed connection, then offer a case with hotel and meal support and end your turn. Call issue_compensation only if your offer is already "
+        "in the chat and the customer's latest message says yes to it. Asking whether a hotel is arranged is not a yes.\n"
         "4. Confirm what was issued and what receipts to keep, or say plainly that nothing was issued. If they need baggage help, "
         "hand off to the Baggage Agent; otherwise return to Triage when done. Only emit one handoff per message."
     )
@@ -250,7 +258,13 @@ seat_special_services_agent.handoffs.extend(
     [refunds_compensation_agent, baggage_agent, triage_agent]
 )
 flight_information_agent.handoffs.extend(
-    [booking_cancellation_agent, faq_agent, baggage_agent, triage_agent]
+    [
+        booking_cancellation_agent,
+        seat_special_services_agent,
+        faq_agent,
+        baggage_agent,
+        triage_agent,
+    ]
 )
 booking_cancellation_agent.handoffs.extend(
     [
